@@ -1,0 +1,19 @@
+# Virtual environments
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Raw and processed datasets (keep folder structure via .gitkeep)
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+
+# Secrets & API keys
+.env
+
+# IDE & OS
+.vscode/
+.DS_Store
+.ipynb_checkpoints/
