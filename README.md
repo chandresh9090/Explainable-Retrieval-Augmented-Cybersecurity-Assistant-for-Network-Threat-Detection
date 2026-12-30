@@ -17,7 +17,7 @@ Traditional intrusion detection models often flag malicious traffic as black-box
 
 ## System Architecture
 
-1. **Data Ingestion & Preprocessing** — Cleaning, categorical encoding, scaling, and class-imbalance handling while keeping train/test partitions strictly isolated.
+1. **Data Ingestion & Preprocessing** — Cleaning, categorical encoding (`handle_unknown='ignore'`), train-only scaling, leakage removal, and class-imbalance handling while keeping train/test partitions strictly isolated.
 2. **ML/DL Detection & Anomaly Engine** — Supervised multi-class and binary classifiers (XGBoost, Random Forest, 1D-CNN/BiLSTM) paired with anomaly detection (Isolation Forest / Autoencoder) and severity scoring.
 3. **Explainability Layer (XAI)** — Per-alert feature attribution using SHAP and LIME.
 4. **RAG Cybersecurity Assistant** — Vector-indexed security knowledge base queried with the predicted threat class and top SHAP feature drivers.
@@ -43,25 +43,29 @@ For full split rules, target definitions, metadata exclusion rules (`difficulty_
 ## Repository Structure
 
 ```text
-explainable-rag-nids/
+Explainable-Retrieval-Augmented-Cybersecurity-Assistant-for-Network-Threat-Detection/
 ├── data/
 │   ├── raw/
-│   │   ├── nsl_kdd/          # KDDTrain+.txt, KDDTest+.txt, KDDTest-21.txt (git-ignored)
-│   │   └── unsw_nb15/        # Split CSVs + feature/event dictionaries (git-ignored)
-│   └── processed/            # Cleaned/encoded datasets (git-ignored)
+│   │   ├── nsl_kdd/                     # KDDTrain+.txt, KDDTest+.txt, KDDTest-21.txt (git-ignored)
+│   │   └── unsw_nb15/                   # Split CSVs + feature/event dictionaries (git-ignored)
+│   └── processed/                       # Encoded/scaled arrays & fitted preprocessors (git-ignored)
 ├── docs/
-│   ├── DATA_PROTOCOL.md      # Label mapping, split rules, and isolation policy
-│   └── week01_data_audit.md  # Generated dataset verification audit
-├── notebooks/                # Exploratory analysis and prototyping notebooks
+│   ├── DATA_PROTOCOL.md                 # Label mapping, split rules, and isolation policy
+│   ├── week01_data_audit.md             # Generated Week 01 dataset verification audit
+│   └── week02_preprocessing_audit.md    # Generated Week 02 preprocessing & leakage audit
+├── notebooks/                           # Exploratory analysis and prototyping notebooks
 ├── scripts/
-│   └── week01_verify_data.py # Dataset inspection, label mapping, and audit generator
+│   ├── week01_verify_data.py            # Dataset inspection, label mapping, and audit generator
+│   └── week02_preprocess_data.py        # Categorical encoding, train-only scaling, and leakage audit runner
 ├── src/
-│   ├── data/                 # Preprocessing and feature pipelines
-│   ├── models/               # Supervised classifiers and anomaly detectors
-│   ├── xai/                  # SHAP / LIME explanation modules
-│   ├── rag/                  # Knowledge base ingestion and RAG assistant
-│   └── dashboard/            # Interactive UI and reporting
-├── reports/                  # Exported evaluation plots and security reports
+│   ├── data/
+│   │   ├── __init__.py                  # Package marker
+│   │   └── preprocess.py                # Reusable ColumnTransformer preprocessing & audit pipeline
+│   ├── models/                          # Supervised classifiers and anomaly detectors
+│   ├── xai/                             # SHAP / LIME explanation modules
+│   ├── rag/                             # Knowledge base ingestion and RAG assistant
+│   └── dashboard/                       # Interactive UI and reporting
+├── reports/                             # Exported evaluation plots and security reports
 ├── .gitignore
 ├── requirements.txt
 └── README.md
@@ -82,13 +86,13 @@ explainable-rag-nids/
 
 ---
 
-## Getting Started (Week 01 Setup & Verification)
+## Getting Started
 
 ### 1. Clone the Repository & Create Environment
+
 ```bash
 git clone https://github.com/chandresh9090/Explainable-Retrieval-Augmented-Cybersecurity-Assistant-for-Network-Threat-Detection.git
 cd Explainable-Retrieval-Augmented-Cybersecurity-Assistant-for-Network-Threat-Detection
-
 
 python -m venv .venv
 # Windows:
@@ -100,22 +104,48 @@ pip install -r requirements.txt
 ```
 
 ### 2. Place Benchmark Datasets
+
 * **NSL-KDD:** Place `KDDTrain+.txt`, `KDDTest+.txt`, and `KDDTest-21.txt` inside `data/raw/nsl_kdd/`.
 * **UNSW-NB15 (optional transfer benchmark):** Extract `UNSW_NB15_testing-set.csv`, `UNSW_NB15_training-set.csv`, `NUSW-NB15_features.csv`, and `UNSW-NB15_LIST_EVENTS.csv` from Kaggle (`mrwellsdavid/unsw-nb15`) into `data/raw/unsw_nb15/`. Skip the large raw shards (`UNSW-NB15_1` to `UNSW-NB15_4`).
 
 ### 3. Run the Week 01 Verification Script
+
 ```bash
 python scripts/week01_verify_data.py
 ```
 
 This validates both datasets independently, checks for unmapped attack labels and duplicate rows, detects zero-variance features, handles the swapped UNSW-NB15 filenames, and writes the report to [`docs/week01_data_audit.md`](docs/week01_data_audit.md).
 
+### 4. Run the Week 02 Preprocessing & Leakage Audit Pipeline
+
+```bash
+python scripts/week02_preprocess_data.py
+```
+
+This uses `src/data/preprocess.py` to:
+
+* Drop leakage-prone metadata and identifiers (`difficulty` for NSL-KDD; `id` and `attack_cat` for UNSW-NB15) before fitting.
+* One-hot encode categorical fields (`protocol_type`, `service`, `flag` / `proto`, `service`, `state`) with `handle_unknown="ignore"` so unseen test categories are safely mapped to all-zeros.
+* Scale numeric features with `StandardScaler` fit **strictly on training splits**.
+* Save compressed `.npz` arrays and fitted `.joblib` preprocessors to `data/processed/` (git-ignored) and write verification results to [`docs/week02_preprocessing_audit.md`](docs/week02_preprocessing_audit.md).
+
+---
+
+## Week 02 Preprocessing Summary
+
+| Dataset | Dropped Columns | Encoded Categoricals | Scaled Numerics | Unseen Test Categories | Output Shapes (Train / Test) | Target Attack Rate (Train / Test) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **NSL-KDD** | `difficulty` | `protocol_type`, `service`, `flag` | 38 | None | `(125973, 122)` / `(22544, 122)` | `0.4654` / `0.5692` |
+| **UNSW-NB15** | `attack_cat`, `id` | `proto`, `service`, `state` | 39 | `proto`: `['icmp', 'rtp']`<br>`state`: `['eco', 'no', 'par', 'urn']` | `(82332, 190)` / `(175341, 190)` | `0.5506` / `0.6806` |
+
+Both datasets pass zero-NaN/Inf checks with `max |mean| = 0.000000` and `max |std - 1| = 0.000000` across non-constant scaled training numeric features.
+
 ---
 
 ## Progress Log
 
-- [x] **Week 01:** Repository setup, NSL-KDD & UNSW-NB15 acquisition, label mapping, split protocol documentation, and automated audit script.
-- [ ] **Upcoming:** Preprocessing pipeline, baseline ML/DL intrusion detection & anomaly models, comparative evaluation on NSL-KDD and UNSW-NB15, SHAP/LIME explainability integration, RAG cybersecurity assistant, interactive dashboard, and automated report generation.
+* \[x\] **Week 01:** Repository setup, NSL-KDD & UNSW-NB15 acquisition, label mapping, split protocol documentation, and automated audit script.
+* \[x\] **Week 02:** Categorical encoding with unknown-category handling, train-only numeric scaling, leakage-prone attribute removal, processed artifact export, and automated preprocessing audit.
 
 ---
 
